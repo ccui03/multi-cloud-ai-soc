@@ -10,7 +10,7 @@
 
 本设计定义从 WAF 原始日志到可审计 AI 威胁判断的核心分析链路：
 
-Provider Query → Normalize → Prefilter → Behavior Aggregation → Evidence Pack → LangGraph Investigation → Verdict & Evaluation。
+SLS Query → Normalize → Prefilter → Behavior Aggregation → Evidence Pack → LangGraph Investigation → Verdict & Evaluation。
 
 核心目标不是把所有日志交给 LLM，而是通过可解释、可重复的确定性处理，找到值得调查的行为对象，再让 AI 在有限证据和受控工具范围内完成假设分析。
 
@@ -18,7 +18,7 @@ Provider Query → Normalize → Prefilter → Behavior Aggregation → Evidence
 
 1. **确定性优先**：去重、字段标准化、规则检测、统计聚合和预算控制由普通程序完成；LLM 不承担海量日志扫描。
 2. **行为而非孤立日志**：主要研判对象是 Alert Group / Incident Candidate；单条事件是证据，不是默认的 AI 调用单位。
-3. **厂商中立**：检测和聚合只消费统一事件及语义注册信息；厂商差异保留在 Adapter、Capability、Field Registry 和映射版本。
+3. **Alibaba WAF 专用**：检测和聚合只消费统一事件及语义注册信息；Alibaba WAF 字段语义保留在 Adapter、Capability、Field Registry 和映射版本。
 4. **证据优先**：AI 结论必须引用 Evidence Pack 中的证据 ID；缺少证据时允许 inconclusive。
 5. **可追溯、可复现**：记录查询范围、过滤规则版本、聚合版本、抽样方法、字段映射版本、模型和提示版本。
 6. **成本受控**：源端过滤优先；设置查询量、结果数、Token 和单任务/每日预算；没有候选时不调用 LLM。
@@ -59,7 +59,7 @@ Provider Query → Normalize → Prefilter → Behavior Aggregation → Evidence
 
 **Layer A：基础数据质量与去重**
 - 校验事件时间、数据源、必要标识和解析状态。
-- 使用供应商稳定事件 ID（若存在）优先去重；否则使用规范化字段计算 Fingerprint。
+- 使用Alibaba Cloud稳定事件 ID（若存在）优先去重；否则使用规范化字段计算 Fingerprint。
 - 记录 malformed、missing、duplicate 等质量状态，不静默丢弃。
 - 仅过滤经过验证的健康检查、内部监控或明确范围外流量；白名单必须有来源、责任人、有效期和审计记录。
 - 不得仅凭 HTTP 200、没有规则命中或 final_action 缺失将事件认定为正常。
@@ -71,7 +71,7 @@ Provider Query → Normalize → Prefilter → Behavior Aggregation → Evidence
 - 高频异常访问、认证入口异常尝试（仅在字段支持时）；
 - WAF 规则命中、模块动作、最终动作和观察/测试模式的语义组合。
 
-规则必须声明适用日志类型、所需字段、字段语义来源、规则版本、严重性、例外条件和测试样本。对未知字段或未确认枚举不作安全语义推断。供应商规则命中与本平台自定义特征检测分别记录。
+规则必须声明适用日志类型、所需字段、字段语义来源、规则版本、严重性、例外条件和测试样本。对未知字段或未确认枚举不作安全语义推断。Alibaba Cloud规则命中与本平台自定义特征检测分别记录。
 
 **Layer C：统计异常**
 PoC 优先采用可解释统计：
@@ -186,7 +186,7 @@ Evidence Pack 是 AI 分析的唯一主要事实输入，内容有限、结构�
 | supporting_evidence | 支持某一假设的证据及其来源 |
 | counter_evidence | 正常业务迹象、可信扫描器、测试模式或矛盾证据 |
 | unknowns | 缺失字段、未知枚举、不可观测事实、查询限制 |
-| provenance | Provider、日志库、查询引用、映射/解析/聚合版本 |
+| provenance | Alibaba SLS、Logstore、查询引用、映射/解析/聚合版本 |
 | security | 脱敏策略、内容长度限制、不可信字段标记 |
 
 ### 5.3 代表性事件抽样
@@ -247,7 +247,7 @@ Evidence Pack 是 AI 分析的唯一主要事实输入，内容有限、结构�
 - facts、inferences、unknowns；
 - supporting_evidence_ids、counter_evidence_ids；
 - attack_attempt；
-- waf_action（保留供应商语义和 unknown）；
+- waf_action（保留Alibaba Cloud语义和 unknown）；
 - backend_reached（true / false / unknown）；
 - compromise_status（confirmed / suspected / not_observed / unknown；不得仅由 WAF 动作推断）；
 - recommendations、human_review_required；
@@ -301,7 +301,7 @@ WAF 命中不代表攻击成功；WAF 拦截不代表曾经攻陷后端；HTTP �
 | WAF Semantics | Action Interpretation Accuracy |
 | End-to-End | 端到端召回率、误报率、人工修订率、分析时延、单次/每千日志成本 |
 
-所有指标按攻击类型、Provider、日志类型、WAF 动作和数据质量分层报告。Accuracy 不作为唯一指标；类别不平衡时重点看 Precision、Recall、PR 曲线和混淆矩阵。
+所有指标按攻击类型、Alibaba WAF、日志类型、WAF 动作和数据质量分层报告。Accuracy 不作为唯一指标；类别不平衡时重点看 Precision、Recall、PR 曲线和混淆矩阵。
 
 ### 8.3 对照实验
 
@@ -392,3 +392,8 @@ PoC 不预先引入 Kafka、Redis、OpenSearch、ClickHouse、图数据库或 Ku
 7. 是否需要额外历史数据存储或更高吞吐的聚合组件。
 
 任何参数调整应通过配置版本、评估报告和 Decision Log/ADR 记录；功能新增应补充需求、测试和验收标准。
+
+
+## Alibaba WAF-only scope clarification
+
+This analysis engine is scoped to Alibaba Cloud WAF 3.0 records queried from Alibaba Cloud SLS. Cross-module correlation means correlation among Core Web Protection, Bot Management and API Security, not correlation across vendors. API Security-specific telemetry must be validated separately in M1; the common WAF request-log field list is not assumed to be a complete API Security schema.

@@ -2,7 +2,7 @@
 
 - 文档版本：1.0
 - 日期：2026-11-26
-- 依据：[阿里云 WAF 3.0 日志字段说明](https://help.aliyun.com/zh/waf/web-application-firewall-3-0/fields-in-logs)
+- 依据：[阿里云 WAF 3.0 日志字段说明](https://help.aliyun.com/en/waf/web-application-firewall-3-0/fields-in-logs)
 - 状态：官方语义已整理；当前 SLS 样本覆盖情况仍需持续验证
 
 ## 1. 原则
