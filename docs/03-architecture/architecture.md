@@ -6,11 +6,11 @@
 
 ## 1. 架构目标
 
-构建厂商可插拔、核心分析能力可复用的 WAF AI SOC。首期接入阿里云 WAF/SLS 和腾讯云 WAF/CLS；后续可扩展其他云 WAF、商业 WAF 和本地安全设备。
+构建厂商可插拔、核心分析能力可复用的 WAF AI SOC。首期接入Alibaba Cloud WAF 3.0 / SLS；后续可扩展其他云 WAF、商业 WAF 和本地安全设备。
 
 ## 2. 核心架构原则
 
-1. 厂商差异只进入 Provider Adapter、Provider Capability 和 Field Registry。
+1. 厂商差异只进入 Alibaba SLS 接入层、SLS 查询能力 和 Field Registry。
 2. Schema Discovery 负责发现结构，不负责猜测安全语义。
 3. Normalizer 输出统一核心字段，同时保留 vendor extensions 和 provenance。
 4. 检测、关联、调查和 Agent 只消费统一事件契约，不直接依赖厂商原始字段。
@@ -24,12 +24,12 @@
               WAF / Security Data Sources
        +-------------+-------------+----------------+
        |             |             |                |
-   Alibaba WAF   Tencent WAF   Other WAFs     Future Sources
+   Alibaba WAF      Other WAFs     Future Sources
        |             |             |                |
-      SLS           CLS       Vendor APIs/Logs    Vendor APIs
+      SLS                  Vendor APIs/Logs    Vendor APIs
        +-------------+-------------+----------------+
                              |
-                    Provider Adapter Layer
+                    Alibaba SLS 接入层 Layer
              Auth / Query / Pagination / Retry / Limits
                              |
                     Source Capability Registry
@@ -75,7 +75,7 @@
 
 | 层 | 核心职责 | 扩展方式 |
 |---|---|---|
-| Provider Adapter | 认证、查询、分页、错误映射、速率限制 | 每厂商/日志服务一个适配器 |
+| Alibaba SLS 接入层 | 认证、查询、分页、错误映射、速率限制 | 每厂商/日志服务一个适配器 |
 | Capability Registry | 声明时间过滤、分页、聚合、回查等能力及限制 | 按厂商/API 声明能力，不假设一致 |
 | Schema Discovery | 字段路径、类型、覆盖率、共现和变化检测 | 通用引擎 |
 | Field Registry | 字段语义、模块、敏感级别、标准映射、证据来源 | 每厂商/产品/日志类型配置 |
@@ -155,7 +155,7 @@
 ## 11. 分层攻击研判架构（v2.1 补充）
 
 ### 11.1 核心处理链
-WAF 日志源 → Provider Adapter → Schema Discovery / Field Registry → Normalizer → Normalized Events → 确定性检测与统计 → Alert Signals → Alert Aggregation → Alert Groups → Incident Correlation → Security Incident Candidates → Evidence Pack Builder → LangGraph AI Analyst → Verdict / Confidence / Rationale → Policy Recommendation → Human Review / Manual Execution → Feedback。
+WAF 日志源 → Alibaba SLS 接入层 → Schema Discovery / Field Registry → Normalizer → Normalized Events → 确定性检测与统计 → Alert Signals → Alert Aggregation → Alert Groups → Incident Correlation → Security Incident Candidates → Evidence Pack Builder → LangGraph AI Analyst → Verdict / Confidence / Rationale → Policy Recommendation → Human Review / Manual Execution → Feedback。
 
 ### 11.2 对象关系与边界
 - Normalized Event 忠实表达来源记录的安全相关事实，保留原始来源引用。
@@ -202,12 +202,12 @@ Recommendation Service 只生成建议和审查材料，不持有厂商写凭据
 ## 12. Web 工作台与交互架构（v2.2 补充）
 
 ### 12.1 前后端分层
-建议采用 React + TypeScript Web 前端，通过 FastAPI 统一 API 访问平台能力。前端不直接连接 PostgreSQL、SLS、CLS 或模型供应商。
+建议采用 React + TypeScript Web 前端，通过 FastAPI 统一 API 访问平台能力。前端不直接连接 PostgreSQL、SLS、 或模型供应商。
 
 逻辑结构：
 - Web UI：Dashboard、Log Explorer、Alert Center、Incident Center、AI Copilot、Recommendation Center、Reports、Administration。
 - API/BFF 层：身份认证、RBAC、数据范围、请求校验、分页、限流、查询预算和审计。
-- Query Service：统一查询接口、Provider Capability 检查、查询计划、源端过滤/聚合、分页和结果归一化。
+- Query Service：统一查询接口、SLS 查询能力 检查、查询计划、源端过滤/聚合、分页和结果归一化。
 - Incident/Investigation Service：告警组、事件、时间线、证据和调查状态。
 - Agent Service：LangGraph 会话、受控工具调用、Evidence Pack 和结构化输出。
 - Recommendation Service：策略建议草稿、审核状态和人工执行记录。
@@ -221,7 +221,7 @@ Recommendation Service 只生成建议和审查材料，不持有厂商写凭据
 ### 12.3 AI 对话与工具调用边界
 - Chat UI 只与 Agent API 交互；Agent 只能调用后端注册的只读查询工具。
 - 工具层强制执行用户身份、角色、数据源范围、字段权限、时间范围、结果上限和成本预算。
-- LLM 不直接生成并执行任意 SQL 或 SLS/CLS DSL；Query Planner 将意图映射为受限查询结构，再由 Provider Adapter 翻译为厂商查询。
+- LLM 不直接生成并执行任意 SQL 或 SLS/ DSL；Query Planner 将意图映射为受限查询结构，再由 Alibaba SLS 接入层 翻译为厂商查询。
 - 对大范围/高成本查询可先返回计划、范围和估算，要求用户确认或缩小范围。
 - 每次工具调用产生审计记录和证据引用；AI 回答必须绑定 Evidence Pack。
 - 原始日志中的 URL、Header、Cookie、Body 均是不可信数据，不得作为模型指令；敏感字段在进入模型前按策略脱敏。
@@ -239,7 +239,7 @@ Recommendation Service 只生成建议和审查材料，不持有厂商写凭据
 以上为规划级 API 边界，不代表已确定最终 REST 路由。
 
 ### 12.5 关键交互流程
-**日志查询**：UI Filter → API AuthZ/Budget → Query Planner → Provider Adapter → Normalizer → Paginated Results → Log Detail / Incident Link。
+**日志查询**：UI Filter → API AuthZ/Budget → Query Planner → Alibaba SLS 接入层 → Normalizer → Paginated Results → Log Detail / Incident Link。
 
 **AI 对话**：Chat UI + Selected Context → Agent API → AuthZ → Query Plan → Read-only Tools → Evidence Pack → LangGraph Investigation → Structured Answer + Evidence Links → UI。
 
@@ -325,7 +325,7 @@ Scheduler ─────────┘              |
 ### 14.3 Scheduler 与 Worker 职责
 - Scheduler 只负责根据数据源配置和 Checkpoint 创建任务，不执行模型推理，也不直接访问厂商日志 API。
 - Worker 从任务队列/任务表领取任务，调用统一 Query Service 和 Analysis Service。PoC 可先采用 PostgreSQL 任务表 + 单独 Worker/进程，不因定时任务立即引入 Kafka/Redis。
-- Provider Adapter 仍由 Query Service 调用；云凭据不暴露给 Scheduler 或 LLM。
+- Alibaba SLS 接入层 仍由 Query Service 调用；云凭据不暴露给 Scheduler 或 LLM。
 - 手动任务和定时任务使用相同的 Worker 执行路径，差异仅在触发来源和初始范围。
 
 ### 14.4 Checkpoint 与窗口
@@ -344,7 +344,7 @@ PoC 部署不强制引入消息队列；先使用 PostgreSQL 持久化任务状�
 核心分析链路、对象契约、预筛选、行为聚合、Evidence Pack、LangGraph 和评估方法统一以 [核心分析引擎技术设计](../07-core-analysis-engine/core-analysis-engine-design.md) 为详细设计依据。
 
 架构约束补充：
-- Prefilter 与行为聚合消费统一事件和已确认字段语义，不直接耦合 SLS/CLS 原始字段。
+- Prefilter 与行为聚合消费统一事件和已确认字段语义，不直接耦合 SLS/ 原始字段。
 - Alert Group 与 Incident Candidate 分层；IP 不能作为唯一聚合或关联依据。
 - Evidence Pack 是 AI 主要事实输入，必须携带总体/样本数量、抽样方法、截断状态、反证、未知项和来源引用。
 - LangGraph 使用固定主流程和条件补充查询；工具由后端提供只读权限、查询预算、脱敏和审计。
