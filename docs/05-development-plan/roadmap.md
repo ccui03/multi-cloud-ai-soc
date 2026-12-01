@@ -3,7 +3,7 @@
 - 版本：2.0
 - 日期：2026-11-26
 - 状态：规划基线；各阶段须通过 Exit Criteria 后才能进入下一阶段
-- 计划原则：先定义产品和数据语义，再建设可复用平台能力；首期 WAF 聚焦，架构面向多厂商扩展。
+- 计划原则：先定义产品和数据语义，再建设可复用平台能力；首期 WAF 聚焦，架构面向Alibaba WAF 专用扩展。
 
 ## 1. 总体路线
 
@@ -13,9 +13,9 @@
 |---|---|---|---|
 | Phase 0 | 产品与需求规划 | 明确用户、场景、范围、指标和厂商策略 | Charter、PRD、场景清单、优先级、验收标准 |
 | Phase 1 | 数据源与能力验证 | 验证首批 WAF 数据源 API、日志类型、字段、成本和限制 | Vendor Capability Matrix、样本集、风险清单 |
-| Phase 2 | 多厂商接入基础 | 建立通用 Adapter 契约、能力声明、配置和可靠查询 | Provider Framework、阿里云/腾讯云连接器 |
+| Phase 2 | Alibaba WAF 专用接入基础 | 建立通用 Adapter 契约、能力声明、配置和可靠查询 | SLS 接入模块、阿里云/连接器 |
 | Phase 3 | Schema 与标准化平台 | 自动画像、字段注册、版本管理和统一事件 | Schema Profiler、Field Registry、Normalizer、测试集 |
-| Phase 4 | 检测与关联分析 | 从原始日志形成安全发现和跨源关联 | Detection Rules、Correlation Engine、Event Service |
+| Phase 4 | 检测与关联分析 | 从原始日志形成安全发现和跨模块关联 | Detection Rules、Correlation Engine、Event Service |
 | Phase 5 | AI 调查与报告 | 以证据驱动 Agent 完成分诊、调查和报告 | LangGraph Workflow、Tool Registry、Evaluation Set |
 | Phase 6 | SOC 工作台与运营闭环 | 让分析人员管理告警、案例、证据和任务 | API/UI、Case Management、Audit、Observability |
 | Phase 7 | 响应与企业化演进 | 在审批和策略控制下实现响应，评估生产部署 | Approval Gateway、Response Connectors、部署/容量方案 |
@@ -28,7 +28,7 @@
 - 明确主要用户、日常工作流和最重要的 3–5 个使用场景。
 - 明确首期产品边界：WAF 访问日志、安全事件日志、管理审计日志分别处理。
 - 明确核心对象：数据源、原始记录、标准事件、发现/告警、调查案例、证据、报告。
-- 确认首期仅阿里云 WAF/SLS 与腾讯云 WAF/CLS；其他厂商列入候选池，不提前承诺交付。
+- 确认首期仅Alibaba Cloud WAF 3.0 / SLS；其他厂商列入候选池，不提前承诺交付。
 - 定义成功指标、PoC 预算、运行环境、数据保留和模型数据政策。
 - 将已实现代码与计划需求分开标记，避免“代码已存在”被误认为“需求已验收”。
 
@@ -46,7 +46,7 @@ Exit Criteria：
 ### Phase 1 — 数据源与能力验证
 
 任务：
-- 分别确认阿里云 WAF 与腾讯云 WAF 的产品版本、日志类型、日志投递路径和权限。
+- 分别确认阿里云 WAF 与 WAF 的产品版本、日志类型、日志投递路径和权限。
 - 验证查询 API、时间过滤、分页、排序、过滤、聚合、回查和限流。
 - 采集受控脱敏样本，覆盖正常访问、规则命中、拦截、挑战、测试/观察模式、放行和异常场景（以实际可构造场景为准）。
 - 统计字段覆盖率、字段共现、类型、枚举和样本时间分布。
@@ -65,10 +65,10 @@ Exit Criteria：
 - 关键字段语义有文档或样本证据；未知语义明确标记。
 - 查询预算和数据处理策略可执行。
 
-### Phase 2 — 多厂商接入基础
+### Phase 2 — Alibaba WAF 专用接入基础
 
 任务：
-- 定义 Provider Adapter 统一接口和 Provider Capability 声明。
+- 定义 Alibaba SLS 接入层 统一接口和 SLS 查询能力 声明。
 - 统一数据源标识、凭据引用、连接健康、查询任务和错误模型。
 - 实现认证、时间过滤、过滤表达式转换、分页、限速、退避、超时和错误映射。
 - 实现独立 Checkpoint、历史回溯、断点恢复和幂等去重。
@@ -76,8 +76,8 @@ Exit Criteria：
 - 为每个 Adapter 建立 mock contract tests 和脱敏集成测试。
 
 交付物：
-- Provider Framework 和 Capability Registry。
-- 阿里云 SLS、腾讯云 CLS Adapter 验收记录。
+- SLS 接入模块 和 Capability Registry。
+- 阿里云 SLS、 Adapter 验收记录。
 - 可恢复查询/采集任务和运行指标。
 
 Exit Criteria：
@@ -89,7 +89,7 @@ Exit Criteria：
 ### Phase 3 — Schema 与标准化平台
 
 任务：
-- 建立厂商无关的 Schema Profiler，支持嵌套字段、类型、覆盖率、枚举、字段共现和 Schema Drift。
+- 建立Alibaba WAF 专用的 Schema Profiler，支持嵌套字段、类型、覆盖率、枚举、字段共现和 Schema Drift。
 - 建立 Field Registry：按 provider/product/log_type/schema_version 管理字段定义。
 - 对字段记录 documented、observed、inferred、unknown 等语义状态及证据来源。
 - 定义字段敏感级别、脱敏规则和 LLM 可见性。
@@ -209,7 +209,7 @@ Exit Criteria：
 | UC-01 | 单条 WAF 安全事件研判 | 动作语义、规则、请求上下文、风险说明 | P0 |
 | UC-02 | 同一来源 IP 高频攻击调查 | 时间窗口、IP 关联、Top-N、源端回查 | P0 |
 | UC-03 | 多域名/多站点攻击关联 | Host、IP、路径和时间线关联 | P1 |
-| UC-04 | 跨云相似攻击关联 | 多厂商事件标准化、实体/时间关联 | P1 |
+| UC-04 | 跨云相似攻击关联 | Alibaba WAF 专用事件标准化、实体/时间关联 | P1 |
 | UC-05 | Bot/扫描/暴力尝试趋势分析 | 模块语义、频率和行为统计 | P1 |
 | UC-06 | AI 自动生成调查报告 | 证据引用、假设、不确定性和建议 | P0 |
 | UC-07 | 多阶段攻击活动关联 | 多类安全源、情报和案例图谱 | P2 |
@@ -461,7 +461,7 @@ AI 不应把所有原始日志无差别发送给模型。应优先分析聚合�
 
 当前执行顺序为：
 1. M0：完成产品/需求/架构/安全与验收基线评审。
-2. M1：完成阿里云 SLS 与腾讯云 CLS 数据源能力、字段样本和成本验证。
+2. M1：完成阿里云 SLS 与 数据源能力、字段样本和成本验证。
 3. M0/M1 达到退出标准后，再将后续阶段任务逐步移入 Ready。
 
 Milestones 和 Project Board 需要在 GitHub 网页端按执行计划创建；文档提交本身不代表这些 GitHub 管理对象已创建。

@@ -51,8 +51,8 @@ Roadmap 描述“先做什么、为什么、达到什么结果”；Milestone �
 | Milestone | 名称 | 目标 | 关闭条件 |
 |---|---|---|---|
 | M0 | 规划与设计基线 | 冻结 MVP 范围、架构、数据语义、安全边界和验收指标 | P0 需求、核心场景、数据契约、风险和验收计划获确认 |
-| M1 | 首期数据源验证 | 验证 Alibaba WAF/SLS、Tencent WAF/CLS 的可用数据和 API 能力 | 两数据源关键查询能力、字段样本、成本限制和差距均有记录 |
-| M2 | 多云接入与统一事件 | Adapter 契约、能力声明、Schema Profiler、Field Registry、Normalizer | 两个 Adapter 通过契约测试；统一事件映射可追溯且有回归测试 |
+| M1 | 首期数据源验证 | 验证 Alibaba WAF/SLS、/ 的可用数据和 API 能力 | 数据源关键查询能力、字段样本、成本限制和差距均有记录 |
+| M2 | Alibaba WAF接入与统一事件 | Adapter 契约、能力声明、Schema Profiler、Field Registry、Normalizer | 两个 Adapter 通过契约测试；统一事件映射可追溯且有回归测试 |
 | M3 | 预筛选与行为聚合 | 规则检测、统计预筛选、去重、Alert Group 和 Incident Candidate | 代表性场景可形成可解释聚合结果，错误合并/漏合并可评估 |
 | M4 | Evidence Pack | 生成版本化、可追溯、受控抽样的 AI 输入证据包 | 证据可定位，样本与总体清楚区分，反证/未知/截断信息完整 |
 | M5 | AI 研判引擎 | LangGraph 证据调查、威胁分类、报告和评估 | 五级结论、证据引用、反证和成本评估通过基准集验证 |
@@ -65,7 +65,7 @@ Roadmap 描述“先做什么、为什么、达到什么结果”；Milestone �
 
 
 **范围**
-- 明确首期仅 Alibaba WAF → SLS、Tencent WAF → CLS。
+- 明确首期仅 Alibaba WAF → SLS、 → 。
 - 确认产品第一版聚焦 AI 威胁分析，不扩展成完整传统 SOC。
 - 冻结手动分析 + 定时自动分析两种触发方式，共用同一分析引擎。
 - 确认统一事件、告警组、事件候选、Evidence Pack、Analysis Task 的边界。
@@ -90,7 +90,6 @@ Roadmap 描述“先做什么、为什么、达到什么结果”；Milestone �
 
 **范围**
 - Alibaba SLS：查询语法、时间过滤、分页、返回限制、错误、延迟和计费影响。
-- Tencent CLS：验证对应能力；不将阿里云接口行为假定为腾讯云行为。
 - 获取脱敏样本，分析字段覆盖率、类型、枚举、共现和日志延迟。
 - 验证访问日志、安全告警日志和审计日志是否可用，分别记录。
 - 建立 Vendor Capability Matrix 和已知差异。
@@ -99,20 +98,19 @@ Roadmap 描述“先做什么、为什么、达到什么结果”；Milestone �
 - M1-01：整理 Alibaba WAF/SLS 官方字段文档和字段语义证据。
 - M1-02：采集并脱敏 Alibaba WAF 代表性日志样本。
 - M1-03：验证 Alibaba SLS 查询、分页、时间范围和成本限制。
-- M1-04：整理 Tencent WAF/CLS 官方字段文档和能力说明。
-- M1-05：采集并脱敏 Tencent WAF 代表性日志样本。
-- M1-06：验证 Tencent CLS 查询、分页、时间范围和成本限制。
-- M1-07：建立跨厂商 Capability Matrix、差距和风险清单。
+- M1-04：整理 / 官方字段文档和能力说明。
+- M1-05：采集并脱敏  代表性日志样本。
+- M1-07：建立跨模块 Capability Matrix、差距和风险清单。
 
 **退出标准**
-- 两数据源至少一条端到端只读查询路径经过真实环境验证。
+- 数据源至少一条端到端只读查询路径经过真实环境验证。
 - 关键字段含义有官方文档或真实样本依据；不确定项标记 Unknown。
 - 查询成本、限流、分页和日志延迟风险已记录。
 
-### M2 — 多云接入与统一事件
+### M2 — Alibaba WAF接入与统一事件
 
 **范围**
-- 统一 Provider Adapter 契约和 Capability Registry。
+- 统一 Alibaba SLS 接入层 契约和 Capability Registry。
 - Schema Profiler 自动发现字段路径、类型、覆盖率、枚举、共现和变化。
 - Field Registry 管理字段定义、语义证据、敏感级别和版本。
 - Normalizer 生成稳定核心字段、厂商扩展字段和 provenance。
@@ -120,7 +118,7 @@ Roadmap 描述“先做什么、为什么、达到什么结果”；Milestone �
 - 适配器契约测试、字段映射测试和回归样本。
 
 **建议 Issues**
-- M2-01：评审 Provider Adapter 接口和错误模型。
+- M2-01：评审 Alibaba SLS 接入层 接口和错误模型。
 - M2-02：定义 Capability Registry 数据结构和能力声明。
 - M2-03：定义 Schema Profile 输出契约和 Schema Drift 规则。
 - M2-04：定义 Field Registry 字段语义、证据和版本治理。
@@ -128,7 +126,6 @@ Roadmap 描述“先做什么、为什么、达到什么结果”；Milestone �
 - M2-06：定义厂商动作语义映射（检测命中/模块动作/最终动作/测试模式）。
 - M2-07：定义 Fingerprint、幂等和迟到日志处理。
 - M2-08：完成 Alibaba 映射包和回归测试。
-- M2-09：完成 Tencent 映射包和回归测试。
 
 **退出标准**
 - 同一套核心契约适用于两个 Provider。
@@ -351,8 +348,8 @@ M0/M1 未通过前，不应因为某个代码模块已经存在就跳过设计�
 | Milestone | 主跟踪 Issue | 前置条件 |
 |---|---|---|
 | M0 规划与设计基线 | [Issue #1](https://github.com/ccui03/multi-cloud-ai-soc/issues/1) | 无 |
-| M1 首期数据源验证 | [Issue #2 阿里云](https://github.com/ccui03/multi-cloud-ai-soc/issues/2)、[Issue #3 腾讯云](https://github.com/ccui03/multi-cloud-ai-soc/issues/3) | M0 通过 |
-| M2 多云接入与统一事件 | [Issue #4](https://github.com/ccui03/multi-cloud-ai-soc/issues/4) | M0、M1 通过 |
+| M1 Alibaba WAF/SLS 数据验证 | [Issue #2 阿里云](https://github.com/ccui03/multi-cloud-ai-soc/issues/2)、[Issue #3 ](https://github.com/ccui03/multi-cloud-ai-soc/issues/3) | M0 通过 |
+| M2 Alibaba WAF接入与统一事件 | [Issue #4](https://github.com/ccui03/multi-cloud-ai-soc/issues/4) | M0、M1 通过 |
 | M3 预筛选与行为聚合 | [Issue #5](https://github.com/ccui03/multi-cloud-ai-soc/issues/5) | M2 通过 |
 | M4 Evidence Pack | [Issue #6](https://github.com/ccui03/multi-cloud-ai-soc/issues/6) | M3 通过 |
 | M5 AI 研判引擎 | [Issue #7](https://github.com/ccui03/multi-cloud-ai-soc/issues/7) | M4 通过 |
@@ -406,7 +403,7 @@ M0/M1 未通过前，不应因为某个代码模块已经存在就跳过设计�
 
 1. 处理 Issue #1：评审并确认 MVP 范围、P0 场景、数据对象、安全边界和验收指标。
 2. 处理 Issue #2：完成阿里云 WAF/SLS 字段语义、样本、查询能力和成本验证。
-3. 处理 Issue #3：完成腾讯云 WAF/CLS 对应验证，形成与阿里云的差异矩阵。
+3. 处理 Issue #3：完成 对应验证，形成与阿里云的差异矩阵。
 4. M0 和 M1 通过 Exit Criteria 后，才将 Issue #4 移入 Ready。
 5. M2 完成后再推进 M3，后续按依赖链逐阶段推进；M6 的任务/界面设计可提前细化，但集成验收依赖 M2–M5。
 
