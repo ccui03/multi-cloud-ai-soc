@@ -11,14 +11,15 @@
 
 字段语义依据 [Alibaba Cloud WAF 3.0 官方日志字段文档](https://help.aliyun.com/en/waf/web-application-firewall-3-0/fields-in-logs)，实际字段可用性以当前 WAF 配置和 SLS 样本验证为准。API Security 专属日志/字段需单独验证，不能由通用 WAF 字段文档推断。
 
-明确不做：多云/多厂商接入、Tencent CLS、其他 WAF、完整 SIEM/SOAR、全量原始日志复制、自动封禁或 WAF 策略写入、未经容量证据引入 Kafka/Redis/OpenSearch/ClickHouse/图数据库/Kubernetes、生产级多租户 SaaS/HA。
+明确不做：多云/多厂商接入、Tencent CLS、其他 WAF、完整 SIEM/SOAR、无限期/全量日志湖、自动封禁或 WAF 策略写入、Kafka/Redis/ClickHouse/图数据库、生产级多租户 SaaS/HA。PoC 明确允许最近 7 天 raw WAF logs 写入自托管 OpenSearch。
 
 ## 2. 数据源与采集原则
 
 - 原始数据源为 Alibaba Cloud SLS。当前假设相关日志位于现有 SLS Logstore；M1 核实 Project、Logstore、Region、索引和日志投递设置。
-- 使用只读 SLS API，优先源端时间/字段过滤、有限时间窗、分页和按需回查。
+- 使用 Alibaba 官方 Python SLS SDK。实时日志通过 Consumer Group 消费；历史日志通过查询 API 分页回填。
+- 启动顺序为 live-first：先建立并运行 Consumer Group，记录 T0，再执行最近 7 天历史回填；两条路径可重叠。
 - 目标扫描频率为每 5 分钟一次；这不是未经验证的生产承诺。M1 测量日志写入延迟、查询完成时间、限流、数据量和费用后，确定调度周期、overlap 和安全延迟。
-- 原始日志留在 SLS。项目数据库保存必要的标准化事件、检测信号、聚合对象、证据引用、任务和分析结果。
+- SLS 保持上游来源；自托管 OpenSearch 保存 raw WAF logs，保留 7 天。分析元数据和任务状态可由 PostgreSQL 保存。
 
 ## 3. 核心处理链
 
@@ -41,7 +42,7 @@ Deterministic-first：解析、去重、规则检测、滑动窗口统计、行�
 
 | 对象 | 定义 | AI 使用方式 |
 |---|---|---|
-| Raw Record | SLS 中原始记录 | 按需回查 |
+| Raw Record | SLS 中原始记录；PoC 同步写入 OpenSearch 保存 7 天 | 检索/分析 |
 | Normalized Event | 保留原始来源的标准化请求/安全事件 | 证据 |
 | Detection Signal | 规则、统计或 WAF 模块产生的检测信号 | 进入聚合 |
 | Alert Group | 相似信号/行为的时间窗口聚合 | 初步分诊 |
@@ -75,7 +76,7 @@ Agent 工具只读；云凭据不进入 Prompt。查询时间范围、最大记�
 
 ## 9. 里程碑
 
-M0 范围/设计；M1 Alibaba WAF/SLS 日志和字段验证；M2 字段清单、标准化与幂等；M3 检测和行为聚合；M4 Evidence Pack；M5 LangGraph 调查；M6 手动/定时任务与最小 UI；M7 准确率、安全、成本和时延评估。
+M0 范围/设计；M1 Alibaba WAF/SLS 日志和字段验证；M2 live-first ingestion、7 天历史回填、OpenSearch 存储、字段清单与幂等；M3 检测和行为聚合；M4 Evidence Pack；M5 LangGraph 调查；M6 手动/定时任务与最小 UI；M7 准确率、安全、成本和时延评估。
 
 ## 10. 待验证事项
 
