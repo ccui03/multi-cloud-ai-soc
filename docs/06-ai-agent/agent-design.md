@@ -37,7 +37,7 @@ Human Review / Feedback
 | Triage | 分类、摘要、优先级建议 | 标准化事件/告警 | 分诊结果 | 只读 |
 | Planner | 生成调查步骤和待验证假设 | 分诊结果 | 结构化调查计划 | 不执行任意工具 |
 | Evidence Retrieval | 查询事件、源日志和统计结果 | 受限查询参数 | 证据集合 | 只读 allowlist |
-| Correlation | 整理实体、时间线和跨源关联 | 证据集合 | 关联结果/假设 | 只读 |
+| Correlation | 整理实体、时间线和跨模块关联 | 证据集合 | 关联结果/假设 | 只读 |
 | Verification | 检查假设是否被证据支持 | 假设 + 证据 | 支持/反证/未知 | 只读 |
 | Report Writer | 生成报告和建议 | 已验证发现 | 结构化报告 | 不执行写操作 |
 | Human Review | 人工确认、修正和反馈 | 报告/建议 | 审核记录 | 人工操作 |
@@ -219,7 +219,7 @@ Agent 先产生结构化 Query Intent，包括数据源范围、时间窗口、�
 - 调度任务支持暂停、恢复和手动补跑；补跑必须指定范围并受相同预算控制。
 
 ### 12.6 安全边界
-Scheduler 只创建任务，不持有厂商凭据；查询由已有受控 Query Service/Provider Adapter 执行。Agent 仅有只读工具。定时自动分析不是自动响应，任何 WAF 策略变更仍由人工在外部流程执行。
+Scheduler 只创建任务，不持有厂商凭据；查询由已有受控 Query Service/Alibaba SLS 接入层 执行。Agent 仅有只读工具。定时自动分析不是自动响应，任何 WAF 策略变更仍由人工在外部流程执行。
 
 ### 12.7 验收标准
 - 手动与定时任务生成相同结构的 Analysis Task，并复用相同分析工作流。

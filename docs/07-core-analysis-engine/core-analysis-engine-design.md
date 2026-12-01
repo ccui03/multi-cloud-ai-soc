@@ -3,7 +3,7 @@
 - 版本：1.0（规划基线）
 - 日期：2026-11-26
 - 状态：Proposed / 待真实日志验证
-- 适用范围：首期阿里云 WAF（SLS）与腾讯云 WAF（CLS）
+- 适用范围：首期阿里云 WAF（SLS）与 WAF（）
 - 实施原则：先完善设计与验收标准；本文件不代表相关能力已经开发或验收。
 
 ## 1. 目标与设计原则
@@ -41,7 +41,7 @@ Provider Query → Normalize → Prefilter → Behavior Aggregation → Evidence
 
 ### 2.2 统一链路
 
-1. Provider Adapter 按时间、字段和预算从 SLS/CLS 查询。
+1. Alibaba SLS 接入层 按时间、字段和预算从 SLS/ 查询。
 2. Normalizer 依据已确认的 Field Registry 生成统一事件；未知语义保持 unknown。
 3. Fingerprint 去重并记录重复计数和来源。
 4. Prefilter 执行基础过滤、确定性规则和统计异常检测。
@@ -237,7 +237,7 @@ Evidence Pack 是 AI 分析的唯一主要事实输入，内容有限、结构�
 - get_historical_baseline：读取受限历史统计；
 - get_related_candidates：读取已存在的关联候选及关联依据。
 
-所有工具必须由后端执行权限校验、参数 Schema 校验、查询预算、结果条数限制、脱敏、超时和审计。Agent 不直接获得 SLS/CLS 凭据；工具不能执行 WAF 写操作。
+所有工具必须由后端执行权限校验、参数 Schema 校验、查询预算、结果条数限制、脱敏、超时和审计。Agent 不直接获得 SLS/ 凭据；工具不能执行 WAF 写操作。
 
 ### 6.4 输出契约
 
@@ -338,7 +338,7 @@ WAF 命中不代表攻击成功；WAF 拦截不代表曾经攻陷后端；HTTP �
 | 聚类 | 多维窗口分组 + 可解释关联规则 | 标注集证明复杂聚类显著改善质量 |
 | Agent | LangGraph 固定流程 | 多步骤调查复杂度需要更丰富状态管理 |
 | 任务调度 | PostgreSQL Task + 轻量 Worker | 并发、吞吐和可靠性数据证明需队列 |
-| 日志存储 | SLS/CLS 源端为权威 | 查询成本/延迟或留存需求证明需复制 |
+| 日志存储 | SLS/ 源端为权威 | 查询成本/延迟或留存需求证明需复制 |
 
 PoC 不预先引入 Kafka、Redis、OpenSearch、ClickHouse、图数据库或 Kubernetes。
 
@@ -383,7 +383,7 @@ PoC 不预先引入 Kafka、Redis、OpenSearch、ClickHouse、图数据库或 Ku
 
 ## 13. 待验证事项（不得预先固化为事实）
 
-1. 阿里云和腾讯云 WAF 各日志类型的字段覆盖、动作语义和查询能力。
+1. Alibaba Cloud WAF 3.0 各日志类型的字段覆盖、动作语义和查询能力。
 2. 事件延迟分布、时间戳准确性和可接受的重叠窗口。
 3. 规则检测在真实业务流量上的误报与漏报。
 4. 行为聚合的窗口、Key 和相似条件。
