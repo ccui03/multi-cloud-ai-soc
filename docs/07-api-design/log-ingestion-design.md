@@ -1,4 +1,4 @@
-# WAF 日志接入设计（SLS / CLS）
+# WAF 日志接入设计（SLS / ）
 
 - 文档版本：1.1
 - 日期：2026-11-26
@@ -6,11 +6,11 @@
 
 ## 1. 目标
 
-定义统一 Python Adapter 契约，屏蔽阿里云 SLS 与腾讯云 CLS 的认证、查询语法、分页和错误差异。上层采集服务和 Agent 不直接依赖厂商 SDK。
+定义统一 Python Adapter 契约，屏蔽阿里云 SLS 与 的认证、查询语法、分页和错误差异。上层采集服务和 Agent 不直接依赖厂商 SDK。
 
 ## 2. 设计原则
 
-- 原始日志留在 SLS / CLS；不执行全量日志搬迁。
+- 原始日志留在 SLS / ；不执行全量日志搬迁。
 - 统一接口只表达通用查询语义，不暴露厂商 DSL。
 - 查询必须有明确时间范围和结果限制。
 - 支持分页、重试、速率控制、Checkpoint 和幂等写入。
@@ -132,16 +132,15 @@ class BaseWAFAdapter(ABC):
 - 解析返回记录为统一 RawWAFRecord。
 - 将厂商异常映射为内部异常类别。
 
-### TencentCLSAdapter
 
 负责：
-- 初始化 CLS 客户端和只读认证。
-- 将 QueryRequest 转换为 CLS 检索请求。
-- 处理 CLS 分页/上下文游标。
+- 初始化  客户端和只读认证。
+- 将 QueryRequest 转换为  检索请求。
+- 处理  分页/上下文游标。
 - 将返回记录转换为统一 RawWAFRecord。
 - 将厂商异常映射为内部异常类别。
 
-注意：SLS 与 CLS 的分页机制、查询完成状态、时间精度、最大时间窗口和最大返回量可能不同。不要假设两个平台拥有相同的 cursor 语义；统一 cursor 应由 Adapter 编码并保持不透明。
+注意：SLS 与  的分页机制、查询完成状态、时间精度、最大时间窗口和最大返回量可能不同。不要假设两个平台拥有相同的 cursor 语义；统一 cursor 应由 Adapter 编码并保持不透明。
 
 ## 6. 过滤条件设计
 
@@ -302,7 +301,7 @@ ingestion:
 - `src/ingestion/models.py`：QueryRequest、FetchPage、RawWAFRecord 和 UTC 时间校验。
 - `src/ingestion/adapters/base.py`：统一 Adapter 契约、游标编码/解码、内部异常类型和过滤表达式辅助函数。
 - `src/ingestion/adapters/aliyun_sls.py`：使用 `aliyun-log-python-sdk` 的 `LogClient` / `GetLogsRequest` 查询 SLS。
-- `src/ingestion/adapters/tencent_cls.py`：使用 `tencentcloud-sdk-python-cls` 的 `ClsClient.SearchLog` 查询 CLS。
+- `src/ingestion/adapters/tencent_cls.py`：使用 `tencentcloud-sdk-python-cls` 的 `ClsClient.SearchLog` 查询 。
 - `src/ingestion/config.py`：分别加载 `.env.aliyun` 和 `.env.tencent`。
 - `scripts/check_cloud_adapters.py`：真实云端连接与小批量查询 smoke test。
 - `tests/test_adapter_contract.py`：基础契约、时间和过滤输入测试。
@@ -312,16 +311,16 @@ ingestion:
 | 平台 | 首版查询接口 | 分页实现 | 时间单位 |
 |---|---|---|---|
 | SLS | GetLogs | 内部 cursor 封装 offset；查询结果达到 page_size 时继续请求下一页 | Unix 秒 |
-| CLS | SearchLog | 内部 cursor 封装 CLS Context；遵循服务端 ListOver | Unix 毫秒 |
+|  | SearchLog | 内部 cursor 封装  Context；遵循服务端 ListOver | Unix 毫秒 |
 
-CLS SearchLog 的 Context 仅适用于单 Topic 检索，且服务端对 Context 分页有结果数量和有效期限制；因此本 Adapter 固定单 Topic，并保持查询窗口/过滤条件不变，只替换 Context。SLS 的 offset 分页也应使用较小时间窗口，避免深分页造成额外查询开销。长时间范围由上层切分，不应一次拉取大量历史日志。
+ SearchLog 的 Context 仅适用于单 Topic 检索，且服务端对 Context 分页有结果数量和有效期限制；因此本 Adapter 固定单 Topic，并保持查询窗口/过滤条件不变，只替换 Context。SLS 的 offset 分页也应使用较小时间窗口，避免深分页造成额外查询开销。长时间范围由上层切分，不应一次拉取大量历史日志。
 
 ### 当前实现边界
 
 - 首版只实现只读查询，不包含日志写入、WAF 策略修改或自动封禁。
 - `filters` 只接受代码中明确列出的字段白名单；不接受任意 DSL。当前字段映射是初始占位映射，需用脱敏真实 WAF 日志核对并按实际字段调整。
 - Adapter 返回 `RawWAFRecord`，暂不负责 PostgreSQL 持久化、Checkpoint 推进、自动重试调度或 fingerprint 计算。
-- SLS 当前用 offset 分页；CLS 使用服务端 Context。不要跨平台复用 cursor。
+- SLS 当前用 offset 分页； 使用服务端 Context。不要跨平台复用 cursor。
 - `health_check()` 以最近 5 分钟的有界查询验证访问；无日志时仍可视为连接成功，认证/权限异常返回 False。
 - 错误分类首版为基础映射，后续联调时需根据 SDK 实际异常码补齐 AuthenticationError、PermissionDenied、RateLimited 等精确分类。
 - 未提供真实凭据时不能验证实际权限、日志字段索引、查询成本和返回数据结构；通过 mock/契约测试不等于云端联调通过。
@@ -330,10 +329,10 @@ CLS SearchLog 的 Context 仅适用于单 Topic 检索，且服务端对 Context
 
 ## 16. 独立环境变量文件（PoC）
 
-阿里云 SLS 与腾讯云 CLS 使用独立环境变量文件，避免凭据混用：
+阿里云 SLS 与 使用独立环境变量文件，避免凭据混用：
 
 - 阿里云模板：`config/.env.aliyun.example`
-- 腾讯云模板：`config/.env.tencent.example`
+- 模板：`config/.env.tencent.example`
 - 本地实际配置：仓库根目录的 `.env.aliyun` 和 `.env.tencent`（不提交 Git）
 
 首次准备：
@@ -365,7 +364,7 @@ tencent_config = dotenv_values(ROOT / ".env.tencent")
 
 - `.gitignore` 忽略 `.env` 和所有 `.env.*`，仅放行名称以 `.example` 结尾的模板文件。
 - 本地真实文件名固定为 `.env.aliyun`、`.env.tencent`，不要使用模板文件名存放真实凭据。
-- 两个云账号分别创建最小权限 RAM/CAM 身份，仅允许查询目标 SLS Project/Logstore 或 CLS Topic。
+- 两个云账号分别创建最小权限 RAM/CAM 身份，仅允许查询目标 SLS Project/Logstore 或  Topic。
 - 不要将密钥放入 README、YAML、Dockerfile、命令行参数、Issue 或截图。
 - 如果真实密钥曾经提交到 Git，即使随后删除文件，也应立即在云平台轮换/吊销密钥；Git 历史仍可能保留旧值。
 - 提交前运行 `git status --short`，确认真实 .env 文件未被跟踪；可用 `git check-ignore -v .env.aliyun .env.tencent` 检查忽略规则。

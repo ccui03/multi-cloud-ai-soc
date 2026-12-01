@@ -30,7 +30,7 @@
 | `request_method` | HTTP 请求方法 | `http_method` |  |
 | `request_uri` | 请求路径及查询参数 | `request_uri` | 敏感参数需脱敏 |
 | `request_path` | 不含查询字符串的请求相对路径 | `request_path` |  |
-| `request_traceid` | WAF 为请求生成的唯一标识 | `trace_id` | 用于请求关联；不要直接当作跨源全局主键 |
+| `request_traceid` | WAF 为请求生成的唯一标识 | `trace_id` | 用于请求关联；不要直接当作跨模块全局主键 |
 | `time` | 请求发起时间，ISO 8601 UTC | `event_time` | 优先解析并保留时区 |
 | `start_time` | 请求发起时间，Unix 秒 | `event_time` fallback | 与 time 做一致性校验 |
 | `request_time_msec` | WAF 处理请求耗时，毫秒 | `waf_duration_ms` |  |
@@ -100,3 +100,8 @@
 - `bypass_matched_ids`
 
 仍需通过 SLS 样本确认其他动作及模块字段的实际投递情况。字段不存在可能是可选字段未启用、样本未命中对应模块，或时间窗口内没有相应事件，不能直接判定字段不受支持。
+
+
+## API Security telemetry scope clarification
+
+The common WAF log-field reference is authoritative for the fields it documents, but it is not a complete API Security event schema. API Security-specific event types, fields, delivery configuration and SLS query behavior remain pending M1 validation against Alibaba product documentation and actual SLS records. Do not label generic waf_* or scene_* fields as API Security-specific without evidence.
