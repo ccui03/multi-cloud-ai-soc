@@ -1,397 +1,143 @@
-# WAF 日志接入设计（SLS / ）
+# Alibaba WAF 日志接入与存储设计（SLS → OpenSearch）
 
-- 文档版本：1.1
-- 日期：2026-11-26
-- 状态：Adapter 首版已实现；真实云账号联调和 WAF 字段映射仍待验证
+- 文档版本：2.0
+- 日期：2026-12-01
+- 范围：Alibaba Cloud WAF 3.0 → Alibaba Cloud SLS → self-managed OpenSearch
+- 状态：PoC 设计已确认；具体 SDK/API 行为、字段和容量仍需 M1 验证
 
-## 1. 目标
+## 1. 目标与范围
 
-定义统一 Python Adapter 契约，屏蔽阿里云 SLS 与 的认证、查询语法、分页和错误差异。上层采集服务和 Agent 不直接依赖厂商 SDK。
+将 SLS 中的 WAF 原始日志导入部署在 Kubernetes 的自托管 OpenSearch，供后续检索、检测、关联和 AI 研判使用。
 
-## 2. 设计原则
+- 初始回填：最近 7 天的历史日志。
+- 实时采集：通过 SLS Consumer Group 持续消费新日志。
+- 存储保留：OpenSearch 中原始日志保留 7 天；SLS 仍是上游来源。
+- 运行规模：一个 Python ingestion worker，Kubernetes Deployment 单副本。
+- SDK：Alibaba 官方 Python SLS SDK；OpenSearch 官方 Python client（opensearch-py）。
+- PoC 不引入 Kafka、Redis 或额外消息队列。
 
-- 原始日志留在 SLS / ；不执行全量日志搬迁。
-- 统一接口只表达通用查询语义，不暴露厂商 DSL。
-- 查询必须有明确时间范围和结果限制。
-- 支持分页、重试、速率控制、Checkpoint 和幂等写入。
-- 历史回溯与增量采集使用独立任务，不共用推进水位。
-- Adapter 首期只读，不提供封禁或修改 WAF 策略方法。
-
-## 3. 建议目录
+## 2. 总体数据流
 
 ```text
-src/
-└── ingestion/
-    ├── adapters/
-    │   ├── base.py
-    │   ├── aliyun_sls.py
-    │   └── tencent_cls.py
-    ├── models/
-    │   ├── query.py
-    │   ├── records.py
-    │   └── result.py
-    ├── services/
-    │   ├── ingestion_service.py
-    │   ├── query_planner.py
-    │   └── checkpoint_service.py
-    └── repositories/
-        └── checkpoint_repository.py
+Alibaba Cloud WAF 3.0
+        |
+        v
+Alibaba Cloud SLS
+        |
+        +------------------------------+
+        |                              |
+        v                              v
+SLS Consumer Group               SLS Historical Query
+(live stream)                    (last 7 days)
+        |                              |
+        +---------------+--------------+
+                        v
+              Python Ingestion Worker
+       parse / preserve raw / add metadata
+       stable ID / retry / bulk indexing
+                        |
+                        v
+              Self-managed OpenSearch
+                Kubernetes deployment
+                 waf-raw-* indices
+                    7-day retention
 ```
 
-## 4. 统一接口模型
-
-### QueryRequest
-
-建议字段：
-
-| 字段 | 类型 | 说明 |
-|---|---|---|
-| source_id | str | 项目内数据源唯一标识 |
-| start_time | datetime | 查询开始时间，统一 UTC |
-| end_time | datetime | 查询结束时间，统一 UTC |
-| filters | dict | 白名单字段条件，不直接传任意 DSL |
-| page_size | int | 单页请求大小，受 Adapter 上限约束 |
-| cursor | str / None | 不透明分页游标 |
-| query_mode | enum | incremental / backfill / investigation |
-| request_id | str | 查询任务/请求追踪 ID |
-
-### FetchPage
-
-| 字段 | 类型 | 说明 |
-|---|---|---|
-| records | list[RawWAFRecord] | 当前页原始记录 |
-| next_cursor | str / None | 下一页不透明游标 |
-| has_more | bool | 是否还有下一页 |
-| source_id | str | 数据源标识 |
-| request_id | str | 请求追踪 ID |
-| query_start / query_end | datetime | 实际查询窗口 |
-| provider_request_id | str / None | 厂商请求 ID（如有） |
-
-### RawWAFRecord
-
-- provider：aliyun / tencent
-- source_id
-- event_time（解析前可为空）
-- raw：原始 JSON/dict
-- source_record_id（如源端提供）
-- fingerprint（项目计算的幂等键）
-
-### Adapter 接口
-
-```python
-from abc import ABC, abstractmethod
-from dataclasses import dataclass
-from datetime import datetime
-from typing import Any
-
-
-@dataclass(frozen=True)
-class QueryRequest:
-    source_id: str
-    start_time: datetime
-    end_time: datetime
-    filters: dict[str, Any]
-    page_size: int = 500
-    cursor: str | None = None
-    query_mode: str = "incremental"
-    request_id: str = ""
-
-
-@dataclass
-class FetchPage:
-    records: list[dict[str, Any]]
-    next_cursor: str | None
-    has_more: bool
-    source_id: str
-    request_id: str
-
-
-class BaseWAFAdapter(ABC):
-    @abstractmethod
-    def health_check(self) -> bool:
-        """验证凭据、权限和目标日志源可访问。"""
-        raise NotImplementedError
-
-    @abstractmethod
-    def fetch_page(self, request: QueryRequest) -> FetchPage:
-        """查询一页日志；cursor 对上层保持不透明。"""
-        raise NotImplementedError
-```
-
-建议 Adapter 同步接口先实现，若实际 SDK 为异步或查询任务需要轮询，可在服务层统一封装 async wrapper；不要在没有验证前把接口设计复杂化。
-
-## 5. 厂商实现职责
-
-### AliyunSLSAdapter
-
-负责：
-- 初始化 SLS 客户端和只读认证。
-- 将 QueryRequest 转换为 SLS 的时间范围与查询表达式。
-- 调用查询 API，处理查询任务状态（若所选 API 采用异步查询）。
-- 将 SLS 分页/offset/token 转换为不透明 cursor。
-- 解析返回记录为统一 RawWAFRecord。
-- 将厂商异常映射为内部异常类别。
-
-
-负责：
-- 初始化  客户端和只读认证。
-- 将 QueryRequest 转换为  检索请求。
-- 处理  分页/上下文游标。
-- 将返回记录转换为统一 RawWAFRecord。
-- 将厂商异常映射为内部异常类别。
-
-注意：SLS 与  的分页机制、查询完成状态、时间精度、最大时间窗口和最大返回量可能不同。不要假设两个平台拥有相同的 cursor 语义；统一 cursor 应由 Adapter 编码并保持不透明。
-
-## 6. 过滤条件设计
-
-业务层传递白名单结构化条件，例如：
-
-```json
-{
-  "action": ["block"],
-  "source_ip": ["203.0.113.10"],
-  "hostname": ["example.test"],
-  "attack_type": ["SQL_INJECTION"]
-}
-```
-
-Adapter 根据厂商字段映射转换为各自查询表达式。要求：
-- 只允许配置过的字段名和运算符。
-- 对值进行正确转义/参数化，避免查询注入。
-- 不接受 LLM 生成的任意原始查询语句直接执行。
-- 查询条件和转换后的查询摘要写入审计记录。
-- 字段名/枚举值需根据真实日志样本校准，以上仅为接口示例。
-
-## 7. 增量采集与 Checkpoint
-
-Checkpoint 建议以以下组合键隔离：
-
-`provider + account/project + region + logstore/topic + stream`
-
-至少保存：
-- source_id
-- watermark_time
-- last_success_at
-- last_request_id
-- status
-- updated_at
-
-处理流程：
-
-1. 读取数据源 Checkpoint。
-2. 计算查询区间：从 watermark 减去 overlap，到当前安全结束时间。
-3. 执行查询并完整遍历所有分页。
-4. 每页记录先幂等写入数据库。
-5. 所有页面成功后，在事务中推进 watermark。
-6. 任一页面失败则不推进 watermark，任务可重试。
-
-建议起始轮询间隔先测试 5–15 分钟；overlap 初始可设为数分钟到十几分钟，但最终值需根据真实日志延迟分布确定。时间全部统一为 UTC，明确 start/end 是否闭区间，边界去重由 fingerprint 兜底。
-
-## 8. 历史回溯
-
-- 支持用户指定时间范围，初始场景可测试过去 1 天或 7 天。
-- Query Planner 将长窗口切成小区间，避免单次超大查询。
-- 历史任务有独立 backfill_job_id，不修改实时 Checkpoint。
-- 记录总窗口、当前窗口、分页游标、处理数量和失败信息。
-- 支持暂停、恢复和安全重跑。
-- 对查询条数、并发、总时长和时间范围设置上限。
-
-## 9. 重试、限流与错误模型
-
-内部错误类别建议：
-- AuthenticationError：凭据无效或签名错误，不自动无限重试。
-- PermissionDenied：缺少目标日志源查询权限。
-- RateLimited：触发限流，指数退避并加入随机抖动。
-- QueryTimeout：查询超时，可缩小时间窗口重试。
-- InvalidQuery：查询语法/字段错误，不重试，记录表达式摘要。
-- CursorExpired：游标失效，从安全时间窗口重跑并依赖幂等去重。
-- ProviderUnavailable：厂商服务临时不可用，有限次数退避重试。
-
-重试次数、退避上限和并发数配置化；避免对认证/权限/语法错误重试。
-
-## 10. 幂等与去重
-
-优先使用源端稳定唯一 ID。若没有，计算 fingerprint：
-- provider
-- source_id
-- event_time
-- request_id（若有）
-- source_ip
-- hostname
-- uri / uri_path
-- action
-- rule_id
-- 对稳定原始字段做规范化哈希
-
-PostgreSQL 对 fingerprint 建唯一约束，使用 upsert/冲突忽略。不要只使用时间戳作为唯一键。需测试同一条日志重复返回、不同日志字段相同和字段缺失的场景。
-
-## 11. 数据处理与 AI 边界
-
-- 源端先过滤和聚合；LLM 不接收无差别原始日志流。
-- 对高频源 IP、规则、域名、URI 做 SQL/日志服务聚合，输出统计摘要。
-- 触发调查后按事件条件回查必要明细。
-- 对模型隐藏 Cookie、Authorization、敏感查询参数和个人信息。
-- 日志文本作为不可信证据，绝不作为 Agent 指令。
-- Agent 工具只暴露预定义查询参数，不暴露任意 SDK client 或云凭据。
-
-## 12. 配置示例（不含真实密钥）
-
-```yaml
-sources:
-  - source_id: aliyun-waf-prod
-    provider: aliyun_sls
-    region: cn-hangzhou
-    project: <sls-project>
-    logstore: <waf-logstore>
-    credential_ref: ALIYUN_WAF_READONLY
-
-  - source_id: tencent-waf-prod
-    provider: tencent_cls
-    region: ap-guangzhou
-    topic_id: <cls-topic-id>
-    credential_ref: TENCENT_WAF_READONLY
-
-ingestion:
-  poll_interval_seconds: 600
-  overlap_seconds: 600
-  default_page_size: 500
-  max_backfill_days: 7
-  max_concurrent_queries: 2
-```
-
-配置中的 region、字段和参数仅为示例；真实值应来自用户环境和 SDK/API 验证。密钥只能通过 Secret 或环境变量注入，不能写入 YAML 或 Git。
-
-## 13. 测试计划
-
-- Adapter contract tests：两个 Adapter 满足同一接口。
-- Mock tests：分页、空结果、限流、超时、权限错误、游标过期。
-- Integration tests：使用脱敏真实数据验证查询语法与字段。
-- Checkpoint tests：失败不推进、成功后推进、历史任务不影响增量水位。
-- Idempotency tests：重叠窗口重复查询无重复事件。
-- Security tests：过滤字段白名单、查询值转义、凭据脱敏、日志 Prompt Injection 隔离。
-
-## 14. Phase 0 必须验证的云服务细节
-
-本设计不预设两家服务的具体 API 参数。编码前分别确认：
-1. 官方 SDK/API 名称和版本。
-2. 查询时间范围与时间精度。
-3. 分页参数及游标生命周期。
-4. 查询是否同步或异步。
-5. 单次返回条数、最大查询窗口、并发和限流。
-6. 字段索引要求与查询成本。
-7. WAF 日志的 action、attack type、rule、source IP 等真实字段。
-8. 只读 RAM/CAM 权限范围。
-
-
-## 14.1 阿里云 WAF 3.0 字段映射基准
-
-阿里云字段语义以官方文档为准，项目维护的字段注册表和字段映射见：
-
-- `src/ingestion/adapters/aliyun_fields.py`
-- `docs/08-data-model/aliyun-waf-field-mapping.md`
-
-当前阿里云 SLS 查询过滤白名单按官方字段调整：`action -> final_action`、`source_ip -> real_client_ip`、`hostname -> host`、`attack_type -> final_rule_type`、`rule_id -> final_rule_id`、`http_method -> request_method`。这些字段语义有官方依据，但实际是否可检索仍需在目标 Logstore 验证索引配置。
-
-字段不存在不代表字段无效；需要区分必选字段、可选字段、当前请求是否命中相应模块，以及 WAF 日志投递配置。动作分类必须保留原始字段，并结合模块的 `*_test` 字段识别观察模式；不能将缺少 `final_action` 或 HTTP 200 直接判定为放行。
-
-## 15. Adapter 首版实现说明
-
-代码位置：
-
-- `src/ingestion/models.py`：QueryRequest、FetchPage、RawWAFRecord 和 UTC 时间校验。
-- `src/ingestion/adapters/base.py`：统一 Adapter 契约、游标编码/解码、内部异常类型和过滤表达式辅助函数。
-- `src/ingestion/adapters/aliyun_sls.py`：使用 `aliyun-log-python-sdk` 的 `LogClient` / `GetLogsRequest` 查询 SLS。
-- `src/ingestion/adapters/tencent_cls.py`：使用 `tencentcloud-sdk-python-cls` 的 `ClsClient.SearchLog` 查询 。
-- `src/ingestion/config.py`：分别加载 `.env.aliyun` 和 `.env.tencent`。
-- `scripts/check_cloud_adapters.py`：真实云端连接与小批量查询 smoke test。
-- `tests/test_adapter_contract.py`：基础契约、时间和过滤输入测试。
-
-### 两家服务的分页差异
-
-| 平台 | 首版查询接口 | 分页实现 | 时间单位 |
-|---|---|---|---|
-| SLS | GetLogs | 内部 cursor 封装 offset；查询结果达到 page_size 时继续请求下一页 | Unix 秒 |
-|  | SearchLog | 内部 cursor 封装  Context；遵循服务端 ListOver | Unix 毫秒 |
-
- SearchLog 的 Context 仅适用于单 Topic 检索，且服务端对 Context 分页有结果数量和有效期限制；因此本 Adapter 固定单 Topic，并保持查询窗口/过滤条件不变，只替换 Context。SLS 的 offset 分页也应使用较小时间窗口，避免深分页造成额外查询开销。长时间范围由上层切分，不应一次拉取大量历史日志。
-
-### 当前实现边界
-
-- 首版只实现只读查询，不包含日志写入、WAF 策略修改或自动封禁。
-- `filters` 只接受代码中明确列出的字段白名单；不接受任意 DSL。当前字段映射是初始占位映射，需用脱敏真实 WAF 日志核对并按实际字段调整。
-- Adapter 返回 `RawWAFRecord`，暂不负责 PostgreSQL 持久化、Checkpoint 推进、自动重试调度或 fingerprint 计算。
-- SLS 当前用 offset 分页； 使用服务端 Context。不要跨平台复用 cursor。
-- `health_check()` 以最近 5 分钟的有界查询验证访问；无日志时仍可视为连接成功，认证/权限异常返回 False。
-- 错误分类首版为基础映射，后续联调时需根据 SDK 实际异常码补齐 AuthenticationError、PermissionDenied、RateLimited 等精确分类。
-- 未提供真实凭据时不能验证实际权限、日志字段索引、查询成本和返回数据结构；通过 mock/契约测试不等于云端联调通过。
-
-依赖安装与运行方式见仓库根目录 README 的“本地运行 Adapter”章节。真实云端 smoke test 默认只查询最近 15 分钟、每次最多 5 条，不打印日志正文。
-
-## 16. 独立环境变量文件（PoC）
-
-阿里云 SLS 与 使用独立环境变量文件，避免凭据混用：
-
-- 阿里云模板：`config/.env.aliyun.example`
-- 模板：`config/.env.tencent.example`
-- 本地实际配置：仓库根目录的 `.env.aliyun` 和 `.env.tencent`（不提交 Git）
-
-首次准备：
-
-```bash
-cp config/.env.aliyun.example .env.aliyun
-cp config/.env.tencent.example .env.tencent
-```
-
-分别编辑两个本地文件，填入各自云账号的只读凭据、Endpoint、Region 和日志源标识。模板只包含空值，不得填写真实密钥后提交。
-
-Python 使用 `python-dotenv` 时应显式指定文件路径，避免两个 Adapter 意外读取同一个默认 `.env`：
-
-```python
-import os
-from pathlib import Path
-from dotenv import dotenv_values
-
-ROOT = Path(__file__).resolve().parents[3]
-aliyun_config = dotenv_values(ROOT / ".env.aliyun")
-tencent_config = dotenv_values(ROOT / ".env.tencent")
-
-# 将配置显式传入对应 Adapter；不要把 Secret 写入日志或异常信息。
-```
-
-建议依赖：`python-dotenv`。生产环境优先使用部署平台 Secret/密钥管理服务，不应依赖把真实 .env 文件打包进镜像。
-
-### 安全检查
-
-- `.gitignore` 忽略 `.env` 和所有 `.env.*`，仅放行名称以 `.example` 结尾的模板文件。
-- 本地真实文件名固定为 `.env.aliyun`、`.env.tencent`，不要使用模板文件名存放真实凭据。
-- 两个云账号分别创建最小权限 RAM/CAM 身份，仅允许查询目标 SLS Project/Logstore 或  Topic。
-- 不要将密钥放入 README、YAML、Dockerfile、命令行参数、Issue 或截图。
-- 如果真实密钥曾经提交到 Git，即使随后删除文件，也应立即在云平台轮换/吊销密钥；Git 历史仍可能保留旧值。
-- 提交前运行 `git status --short`，确认真实 .env 文件未被跟踪；可用 `git check-ignore -v .env.aliyun .env.tencent` 检查忽略规则。
-
-
-## 17. PostgreSQL 持久化与增量采集首版
-
-代码位置：
-
-- `src/storage/models.py`：`waf_records` 保存选中的日志记录，`ingestion_checkpoints` 保存每个 source 的完成水位。
-- `src/storage/database.py`：SQLAlchemy 数据库封装；PoC 可调用 `create_schema()`，生产环境应使用 Alembic 等版本化迁移。
-- `src/storage/repository.py`：按 Fingerprint 唯一约束幂等插入，并提供 Checkpoint 读写。
-- `src/ingestion/collector.py`：单个有界窗口的分页采集器。
-
-### 采集安全语义
-
-1. 查询结束时间减去 safety lag，避免读取尚未稳定写入的最新日志。
-2. 从上次完整成功的 watermark 减去 overlap，容忍迟到日志；首次运行使用有限 lookback。
-3. 每页先写入数据库，写入通过 Fingerprint 唯一约束去重。
-4. 只有所有分页成功且 Adapter 明确返回 `has_more=False`，才推进 watermark。
-5. 触发 `max_records_per_run` 时停止且不推进 watermark；下一轮重叠采集可安全补齐。
-6. 任意页面请求失败时不推进 watermark；已写入的页面不会重复插入。
-
-### 当前边界
-
-- 这是同步 PoC 采集器，不含定时调度、自动重试调度、死信队列或任务租约。
-- `create_schema()` 仅适合开发 PoC；生产升级需要数据库迁移。
-- PostgreSQL 使用 JSONB；SQLite 仅用于单元测试。PostgreSQL 运行时还需安装 psycopg 驱动。
-- 当前保存的是 Adapter 返回的原始记录和必要元数据，尚未实现最终的 NormalizedSecurityEvent schema、字段脱敏策略和数据保留清理任务。
-- 对没有源端稳定 ID 的记录，Fingerprint 使用 provider、source、event_time 和规范化 raw JSON。需使用脱敏真实日志验证该策略，避免动态字段导致去重率偏低。
+## 3. Python worker 模块
+
+| 模块 | 职责 |
+|---|---|
+| SLS client | 使用官方 SDK 初始化只读 SLS 客户端 |
+| Live consumer | 使用 Consumer Group 消费各 shard 的新日志 |
+| Historical backfill | 使用 SLS 查询 API 按时间窗口和分页回填最近 7 天 |
+| Record processor | 保留原始字段，校验记录并添加 ingestion metadata |
+| OpenSearch writer | Bulk 写入、检查逐条结果、有限重试 |
+| Checkpoint manager | 管理每个 shard 的 live checkpoint 和独立 backfill 进度 |
+| Health/metrics | 暴露 worker 状态、消费延迟、回填进度、写入失败和重试指标 |
+
+单个 worker 进程可运行 live consumer 与 backfill orchestration 两个并发任务；这不是两个独立 Deployment，也不要求增加第二个 worker。
+
+## 4. 启动顺序：先启动实时消费，再执行历史回填
+
+目标是在回填历史数据期间也持续接收新日志，避免先回填、后启动实时消费所形成的时间缺口。
+
+1. 初始化 SLS Consumer Group，检查各 shard 的 checkpoint，并建立实时消费起点 T0。新 Consumer Group 的初始读取位置/游标语义必须通过官方文档和目标 Logstore 实测确认；不能假设默认一定从最新位置开始。
+2. 启动 live consumer，开始读取新日志并写入 OpenSearch。记录每个 shard 的消费进度。
+3. 在 live consumer 持续运行时，启动独立的历史回填任务，查询最近 7 天日志。按有限时间窗口切片并分页，避免单次超大查询。
+4. 历史回填和实时消费可能覆盖相同记录。两条路径使用相同的稳定文档 ID，重复写入应覆盖同一文档而不是产生重复记录。
+5. 回填完成后，live consumer 不停止，持续处理新日志。
+
+`T0` 是启动实时消费时记录的边界，不是未经验证的默认 Consumer Group 行为。回填时间范围应覆盖 `[now - 7 days, T0]`，并按实测日志延迟和时间精度设置边界 overlap；如有必要，执行一次短窗口 reconciliation 查询补齐迟到写入。历史任务不得修改 live consumer 的 shard checkpoint。
+
+## 5. Checkpoint、重试与交付语义
+
+### Live consumer
+
+- 按 SLS Consumer Group 的 shard checkpoint 恢复消费。
+- 只有对应批次成功写入 OpenSearch 后，才提交/推进 SLS checkpoint。
+- OpenSearch 写入失败时不推进 checkpoint，让记录可重新消费。
+- 若 OpenSearch 已写入但 checkpoint 提交失败，重放会发生；稳定文档 ID 使重放幂等。
+- 这是 at-least-once + idempotent writes，不宣称端到端 exactly-once。
+
+### Historical backfill
+
+- 使用独立的 backfill job state，保存时间切片、分页位置、完成状态和失败信息。
+- 只有当前页成功写入 OpenSearch 后才推进该页进度。
+- 失败后从最近一个安全进度重试；重复页由稳定文档 ID 去重。
+- 历史回填不推进或覆盖 Consumer Group checkpoint。
+
+## 6. 稳定文档 ID 与原始数据保留
+
+- 优先使用 SLS 可提供的稳定记录身份/游标信息（例如 shard 与记录位置等，具体字段以 SDK 返回值验证为准）。
+- 若没有可用的源端唯一 ID，才使用 source identity、event time 和规范化原始记录计算 fingerprint；必须用真实样本验证碰撞风险，避免把两条内容相同但实际独立的请求错误合并。
+- 保留完整原始 WAF 字段和值，不用标准化结果覆盖原始字段。
+- 可增加独立 metadata：source project/logstore、WAF log category（若可确认）、event time、SLS ingestion/source reference、ingested_at、pipeline_version。
+- 事件时间与采集时间分开保存；不得把迟到日志的 event time 改写为 ingestion time。
+
+## 7. OpenSearch 索引与保留
+
+- 索引族：`waf-raw-*`；PoC 可按天建索引。
+- 使用显式/受控 mapping，避免动态字段导致 mapping explosion。
+- 常用检索字段包括时间、源/客户端 IP、host、URI、HTTP method、WAF action/rule 等；最终字段以真实 SLS 样本和字段清单为准。
+- 使用 OpenSearch Bulk API，并检查每个 item 的结果；不能只依据 HTTP 请求整体成功就认为全部文档写入成功。
+- 使用 Index State Management（ISM）或等效策略，在 7 天后删除过期 raw indices。
+- 评估磁盘容量时计入副本、索引开销和实际压缩率；不能简单把 SLS 原始字节数当作 OpenSearch 磁盘占用。
+
+## 8. 单 Worker Kubernetes 部署
+
+- 一个 Deployment，replicas=1。
+- 使用 Recreate 更新策略，避免滚动更新时新旧两个 worker 同时运行并争抢同一 Consumer Group。
+- SLS 凭据通过 Kubernetes Secret 或工作负载身份注入；不写入镜像、ConfigMap 或 Git。
+- 配置 readiness/liveness 与 graceful shutdown；退出前停止拉取新批次，完成/安全放弃当前批次，未成功写入的批次不提交 checkpoint。
+- 监控 Consumer Group lag、最后成功 checkpoint、OpenSearch bulk failure、backfill progress、worker restart 和磁盘水位。
+
+## 9. 故障处理与数据质量
+
+- SLS 暂时不可用：退避重试，不丢弃 checkpoint。
+- OpenSearch 不可用或 bulk 部分失败：重试失败文档；对应 live checkpoint 不推进。
+- 单条坏记录：记录错误和来源引用，隔离到可审计的失败记录路径；不得静默丢弃。
+- 消费积压：监控 lag，并确认 SLS 日志保留时间足以覆盖最长恢复时间。
+- 写入成功、checkpoint 失败：允许重放，由稳定 ID 幂等处理。
+- 定期核对 SLS 与 OpenSearch 在同一时间窗口内的数量、失败数和时间范围，识别缺口。
+
+## 10. M1 必须验证的事项
+
+1. 官方 Python SLS SDK 的当前包名/版本、Consumer Group API、checkpoint API 和异常语义。
+2. 新 Consumer Group 的初始读取位置，以及如何明确建立 T0/各 shard 起点。
+3. Consumer Group 的 shard 分配、checkpoint 持久化、rebalance 和 shutdown 行为。
+4. 历史查询 API 的分页、时间精度、最大窗口、限流和查询成本。
+5. SLS 返回记录是否暴露稳定的 shard/offset/log identity。
+6. WAF 三类日志及 API Security 专属遥测的实际投递情况。
+7. OpenSearch 集群容量、mapping、Bulk API 限制、ISM 配置和 7 天实际磁盘占用。
+8. 在 OpenSearch 停机、worker 重启、checkpoint 提交失败和历史回填重跑时验证无静默丢失。
+
+## 11. PoC 验收标准
+
+- 启动时先建立并运行 live consumer，再开始 7 天历史回填。
+- 回填期间新日志仍持续进入 OpenSearch。
+- live 与 backfill 重叠不会产生重复文档。
+- OpenSearch 写入失败时不推进对应 live/backfill checkpoint。
+- worker 重启后可从 checkpoint 恢复。
+- 原始字段得到保留，失败记录可审计。
+- OpenSearch raw logs 按 7 天策略过期。
+- 单个 Kubernetes worker 可在预期日志量下持续运行；容量以实测为准。
