@@ -17,3 +17,13 @@
 - 明确 API Security 专属日志/字段仍需单独验证。
 - 将每 5 分钟定义为目标扫描频率，须按日志延迟、SLS 查询成本和限流验证。
 - 本次仅修改规划文档，不代表相关代码、API Security 遥测或检测能力已实现。
+
+
+## 2026-12-01 — SLS live-first ingestion and OpenSearch PoC design
+- 确认使用 Alibaba 官方 Python SLS SDK 与 OpenSearch 官方 Python client。
+- 确认一个 Python ingestion worker，部署在 Kubernetes，replicas=1。
+- 确认先启动 SLS Consumer Group 实时消费，再并行执行最近 7 天历史回填。
+- 明确 live shard checkpoint 与 backfill 进度分离；OpenSearch 写入成功后才推进对应进度。
+- 明确采用 at-least-once + 稳定文档 ID 幂等写入，不宣称 exactly-once。
+- 确认自托管 OpenSearch 保存 raw WAF logs 7 天；PoC 不引入 Kafka。
+- 本次仅更新设计文档，不代表 SDK/API 行为、Consumer Group 初始游标和实际容量已完成云端验证。

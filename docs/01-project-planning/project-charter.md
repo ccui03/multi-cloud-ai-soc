@@ -46,8 +46,8 @@ Multi-Cloud AI SOC 是一个面向Alibaba WAF 3.0 专用安全设备的 AI 安�
 - 数据源：Alibaba Cloud WAF 3.0 → Alibaba Cloud SLS。
 - 日志类型：首先覆盖 WAF 访问日志及可获得的安全检测/防护日志；不同日志类型的语义需分别建模。
 - 能力：只读接入、批量 Schema 分析、字段映射、统一事件、基础检测/聚合、跨模块调查、AI 分诊和报告。
-- 部署：小规模、低成本、Docker Compose / 单机环境。
-- 存储：原始日志默认留在厂商日志服务；项目侧仅保存必要事件、状态、证据引用、分析结果和审计元数据。
+- 部署：PoC 使用 Kubernetes，运行一个 Python ingestion worker（Deployment replicas=1）和自托管 OpenSearch。
+- 存储：SLS 保持上游来源；最近 7 天 raw WAF logs 写入 OpenSearch，OpenSearch 保留期为 7 天。
 
 ### 4.2 后续扩展范围
 - 其他云厂商 WAF、第三方/本地部署 WAF。
@@ -57,9 +57,9 @@ Multi-Cloud AI SOC 是一个面向Alibaba WAF 3.0 专用安全设备的 AI 安�
 
 ### 4.3 明确不属于首期
 - 替代成熟商业 SIEM 或 QRadar。
-- 全量复制所有厂商原始日志，建设通用日志湖。
+- 全量/无限期复制原始日志，建设通用日志湖；PoC 仅保留 7 天 WAF raw logs。
 - 无审批的自动封禁、WAF 策略修改或其他云端写操作。
-- 一开始部署 Kafka、OpenSearch、Redis、TheHive、Shuffle 或 Kubernetes。
+- 部署 Kafka、Redis、ClickHouse、图数据库、TheHive 或 Shuffle；PoC 已明确使用 Kubernetes 和自托管 OpenSearch。
 - 面向公网的多租户 SaaS、生产级高可用和大规模分布式部署。
 
 ## 5. 核心设计原则
@@ -68,7 +68,7 @@ Multi-Cloud AI SOC 是一个面向Alibaba WAF 3.0 专用安全设备的 AI 安�
 2. **Adapter isolation**：厂商 API、SDK、认证和分页差异只存在于 Alibaba SLS 接入层。
 3. **Schema-driven**：通过字段注册表管理字段语义、类型、敏感级别、映射和版本，不靠散落在代码中的硬编码判断。
 4. **Evidence first**：检测和 AI 结论必须可回溯到来源日志、查询条件和证据。
-5. **Raw preservation**：标准化不能覆盖或丢弃原始证据；原始日志默认仍保存在源端。
+5. **Raw preservation**：标准化不能覆盖或丢弃原始证据；原始日志在 SLS 保持可追溯来源；PoC 同时在 OpenSearch 保留 7 天副本。
 6. **Deterministic before AI**：先过滤、聚合、规则检测和关联，再让 LLM 处理有限上下文。
 7. **Secure by default**：最小权限、脱敏、提示注入防护、只读工具和审批门。
 8. **Cost-aware**：查询范围、调用次数、返回量、存储、模型 Token 均需可度量和限额。
@@ -119,7 +119,7 @@ M0 的统一评审基线见 [M0 规划与设计基线](m0-baseline.md)。本节�
 
 - 两家 WAF 实际可用的访问日志、安全检测/防护日志类型及其查询方式。
 - 关键字段、WAF 检测/模块动作/最终动作/观察模式和 HTTP 状态的官方语义。
-- SLS/ 的查询分页、时间边界、限流、返回量、延迟和实际计费。
+- SLS Consumer Group 初始游标、checkpoint、查询分页、时间边界、限流、返回量、延迟和实际计费；OpenSearch 容量、Bulk API 和 7 天保留策略。
 - 增量查询间隔、窗口重叠和 1 天/7 天历史回溯切片的合理性。
 - 数据量、查询预算、数据库保留期限和模型 Token 预算。
 

@@ -11,7 +11,7 @@
 |---|---|---|
 | M0 | Scope and design baseline | Confirm Alibaba WAF-only scope, use cases, domain objects, AI boundary and acceptance approach |
 | M1 | Alibaba WAF/SLS validation | Verify access, actual log types, field coverage, API Security telemetry, latency, pagination and cost |
-| M2 | Data contract and normalization | Freeze Alibaba WAF field inventory, parser semantics, provenance, deduplication and checkpoints |
+| M2 | Ingestion and data contract | Validate official SLS SDK Consumer Group + historical query; implement live-first 7-day backfill, OpenSearch bulk writes, checkpoints, idempotency, raw mappings and retention |
 | M3 | Detection and behavior correlation | Deterministic detection, Alert Groups, Incident Candidates and cross-module correlation |
 | M4 | Evidence Pack | Versioned, sampled, redacted and traceable LLM evidence input |
 | M5 | AI investigation | Fixed LangGraph investigation, read-only enrichment and structured verdict |
@@ -43,7 +43,11 @@
 - Define normalized event while preserving raw fields and SLS source references.
 - Distinguish module detection, module action, final action, test mode, HTTP status and upstream evidence.
 - Define fingerprint, idempotency, late-log overlap and checkpoint rules.
-- Exit: mappings have documented/observed/unknown status and regression fixtures.
+- Validate live-first startup: start Consumer Group and record T0 before running the independent 7-day historical backfill.
+- Keep live shard checkpoints separate from backfill pagination/progress; only advance either after successful OpenSearch writes.
+- Use the official Alibaba Python SLS SDK and official OpenSearch Python client; run one Python worker in Kubernetes.
+- Store raw WAF logs in self-managed OpenSearch for 7 days with controlled mappings and automated expiry.
+- Exit: ingestion recovers after worker/OpenSearch restart, overlap is idempotent, no checkpoint advances on failed writes, and the raw-log retention policy is verified.
 
 ## M3 — Detection and behavior correlation
 
@@ -73,7 +77,7 @@
 
 - Manual and scheduled triggers create the same Analysis Task type and use the same worker pipeline.
 - Scheduler only creates tasks; it does not query SLS or call the LLM directly.
-- Per-Logstore checkpoint, overlap, idempotency, retry and recovery.
+- Per-shard SLS Consumer Group checkpoint and separate backfill progress, overlap, idempotency, retry and recovery.
 - Minimum UI: SLS log query/detail, launch analysis, task status, verdict and evidence navigation.
 - Exit: end-to-end workflow works within enforced budgets; scheduled mode remains disabled until budgets are configured.
 
